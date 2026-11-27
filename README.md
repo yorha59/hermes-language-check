@@ -356,6 +356,28 @@ calibrator. Keep the same output/sidecar and calibration parameters for comparab
 consecutive reports.
 
 
+### Daily decide-mode rejection report
+
+With the teacher paused in decide mode, run the read-only JSONL report instead
+of teacher/Jev calibration:
+
+```sh
+./venv/bin/python scripts/jev_decide_report.py
+./venv/bin/python scripts/jev_decide_report.py --date 2026-11-27 --json
+```
+
+It prints six lines for Asia/Shanghai yesterday (or `--date YYYY-MM-DD`), counting
+judged replies, rejections, failed rewrites passed through, below-threshold
+violations and Jev anomalies, plus the top eight rules in each violation group.
+A failed rewrite counts as a rejection even though the original reply passes.
+Input precedence is `--log-path`, `LANGUAGE_CHECK_LOG_PATH`, then
+`$HERMES_HOME/logs/language-check.jsonl` (home defaults to `~/.hermes`). Missing
+input is an empty report. `--json` adds one JSON line with physical line IDs and
+allowlisted event metadata, without reply text, analysis or conversation IDs.
+This standalone standard-library script never writes files, reads configuration,
+queries PostgreSQL or calls a model.
+
+
 ## Jev decide mode
 
 Set `jev_decide_enabled: true` (default `false`) and
