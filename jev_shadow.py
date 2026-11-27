@@ -1,4 +1,4 @@
-"""Observational Jev classifier; never participates in reply selection."""
+"""Jev classification for observation, training, and opt-in reply decisions."""
 import math
 import os
 import re
@@ -198,3 +198,34 @@ def _persist_training(future, original, path, log):
         log(path, event)
     finally:
         store._close()
+
+
+def decide(rules, text, config, event):
+    """Return a rewrite verdict without populating teacher truth."""
+    started = monotonic()
+    try:
+        threshold = float(config['jev_confidence_threshold'])
+        if not math.isfinite(threshold) or not 0 <= threshold <= 1:
+            raise ValueError('Invalid Jev confidence threshold')
+        if not rules:
+            raise ValueError('No numbered Jev rules')
+        results = classify(rules, text, config)
+        if results is None:
+            event['jev_training_status'] = 'decide_unconfigured'
+            return None
+        results = {rule: dict(a, choice='violation' if a['violation'] else 'ok')
+                   for rule, a in results.items()}
+        event.update(aggregate(results))
+        event['jev_training_status'] = 'decided'
+        if event['jev_conclusion'] and event['jev_overall_confidence'] >= threshold:
+            return dict(violation=True,
+                        violated_rules=[rule for rule, a in results.items()
+                                        if a['violation'] and a['confidence'] >= threshold],
+                        analysis='Jev decide mode; teacher paused', severity='jev_decision')
+    except Exception as exc:
+        event['jev_training_status'] = ('decide_timeout' if isinstance(
+            exc, (TimeoutError, httpx.TimeoutException)) else 'decide_error')
+        event['jev_error'] = type(exc).__name__
+    finally:
+        event['jev_wall_ms'] = (monotonic() - started) * 1000
+    return None

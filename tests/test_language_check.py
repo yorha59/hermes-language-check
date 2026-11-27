@@ -1055,3 +1055,152 @@ def test_training_blocked_future_and_insert_order(
         'timeout' if isinstance(failure, TimeoutError) else 'error')
     assert order[-1] == 'update'
     shadow.assert_not_called()
+
+
+@pytest.fixture
+def decide_plugin(plugin, monkeypatch):
+    plugin[0].joinpath('config.yaml').write_text(
+        'plugins:\n  enabled: [language_check]\n  entries:\n    language_check:\n'
+        '      settings:\n        jev_decide_enabled: true\n'
+        '        jev_confidence_threshold: 0.80\n'
+        '        jev_training_enabled: true\n        jev_shadow_enabled: true\n')
+    module = plugin[2]
+    monkeypatch.setenv('JEV_API_KEY', 'test-jev')
+    monkeypatch.setattr(module.jev_shadow, 'get_secret', Mock(return_value=None))
+    judge = Mock(side_effect=AssertionError('Teacher must be paused'))
+    monkeypatch.setattr(module, '_judge', judge)
+    for name in ('start_training', 'schedule', 'collect_training'):
+        monkeypatch.setattr(module.jev_shadow, name,
+                            Mock(side_effect=AssertionError('No background work')))
+    monkeypatch.setattr(module, '_call', Mock(return_value='Jev改写'))
+    plugin[3].return_value = httpx.Response(200, json={'answers': {'r1': {
+        'choice': 'violation', 'confidence': .8,
+        'probabilities': {'violation': .9, 'ok': .1}}}},
+        request=httpx.Request('POST', 'https://example.com'))
+    return plugin
+
+
+@pytest.mark.parametrize('choice,confidence,rewrite', [
+    ('violation', .8, True), ('violation', .95, True),
+    ('violation', .79, False), ('ok', .99, False),
+])
+def test_decide_selection_and_isolation(decide_plugin, choice, confidence, rewrite):
+    from scripts import jev_calibrate, language_rules_distill
+    plugin = decide_plugin
+    payload = plugin[3].return_value.json()
+    payload['answers']['r1'].update(choice=choice, confidence=confidence)
+    plugin[3].return_value = httpx.Response(200, json=payload,
+        request=httpx.Request('POST', 'https://example.com'))
+    assert invoke(plugin) == ('Jev改写' if rewrite else None)
+    plugin[2]._judge.assert_not_called()
+    assert plugin[3].call_count == 1
+    assert plugin[2]._call.call_count == int(rewrite)
+    record = event(plugin)
+    assert record['violation'] is None
+    assert record['analysis'] == '' and record['severity'] is None
+    assert record['judge_ms'] == 0
+    assert record['jev_training_status'] == 'decided'
+    assert record['jev_conclusion'] is (choice == 'violation')
+    assert record['jev_overall_confidence'] == confidence
+    assert record['jev_overall_probability'] == (.9 if choice == 'violation' else .1)
+    assert record['jev_results']
+    assert record['jev_wall_ms'] >= 0
+    assert record['rewritten'] is rewrite
+    assert record['violated_rules'] == (['1. 不要使用夸张语气。'] if rewrite else [])
+    if rewrite:
+        call = plugin[2]._call.call_args
+        assert call.args[:2] == (plugin[2]._DEFAULTS['judge_model'], 8)
+        assert call.args[3]['verdict']['severity'] == 'jev_decision'
+        assert 'teacher paused' in call.args[3]['verdict']['analysis']
+        assert record['rewritten_text'] == 'Jev改写'
+    assert jev_calibrate.valid_rows([dict(
+        violation=record['violation'], conclusion=record['jev_conclusion'],
+        confidence=record['jev_overall_confidence'],
+        overall_probability=record['jev_overall_probability'])]) == []
+    assert language_rules_distill.read_events(
+        0, plugin[0] / 'logs/language-check.jsonl') == []
+    for name in ('start_training', 'schedule', 'collect_training'):
+        getattr(plugin[2].jev_shadow, name).assert_not_called()
+
+
+def test_decide_rewrite_only_trusts_high_confidence_rules(decide_plugin):
+    plugin = decide_plugin
+    rules = ['1. 不要使用夸张语气。', '2. 不要使用表情符号。']
+    plugin[0].joinpath('language-discipline.md').write_text('\n'.join(rules))
+    plugin[3].return_value = httpx.Response(200, json={'answers': {
+        'r1': {'choice': 'violation', 'confidence': .9,
+               'probabilities': {'violation': .9, 'ok': .1}},
+        'r2': {'choice': 'violation', 'confidence': .3,
+               'probabilities': {'violation': .3, 'ok': .7}},
+    }}, request=httpx.Request('POST', 'https://example.com'))
+
+    assert invoke(plugin) == 'Jev改写'
+    plugin[2]._call.assert_called_once()
+    assert plugin[2]._call.call_args.args[3]['verdict']['violated_rules'] == rules[:1]
+    record = event(plugin)
+    assert record['rewritten'] is True
+    assert record['violated_rules'] == rules[:1]
+    assert record['jev_results'] == {
+        rule: dict(violation=True, choice='violation', confidence=confidence,
+                   probabilities={'violation': confidence, 'ok': probability_ok})
+        for rule, confidence, probability_ok in zip(rules, [.9, .3], [.1, .7])
+    }
+
+
+@pytest.mark.parametrize('failure,status,error', [
+    (TimeoutError('private'), 'decide_timeout', 'TimeoutError'),
+    (httpx.ReadTimeout('private'), 'decide_timeout', 'ReadTimeout'),
+    (RuntimeError('private'), 'decide_error', 'RuntimeError'),
+])
+def test_decide_failure(decide_plugin, failure, status, error):
+    plugin = decide_plugin
+    plugin[3].side_effect = failure
+    assert invoke(plugin) is None
+    assert plugin[3].call_count == 1
+    record = event(plugin)
+    assert record['jev_training_status'] == status
+    assert record['jev_error'] == error
+    assert record['violation'] is None and record['violated_rules'] == []
+    plugin[2]._judge.assert_not_called()
+    plugin[2]._call.assert_not_called()
+
+
+@pytest.mark.parametrize('setting,status,error', [
+    ('jev_confidence_threshold: 1.5', 'decide_error', 'ValueError'),
+    ('jev_confidence_threshold: .nan', 'decide_error', 'ValueError'),
+    ('jev_exclude_rule_numbers: [1]', 'decide_error', 'ValueError'),
+    ('min_chars: 1000', None, None),
+    ('', 'decide_unconfigured', None),
+])
+def test_decide_unavailable_or_skipped(decide_plugin, monkeypatch, setting, status, error):
+    plugin = decide_plugin
+    config_path = plugin[0] / 'config.yaml'
+    settings = config_path.read_text()
+    if setting.startswith('jev_confidence_threshold:'):
+        settings = settings.replace('jev_confidence_threshold: 0.80', setting)
+    elif setting:
+        settings += '        ' + setting + '\n'
+    config_path.write_text(settings)
+    if not setting:
+        monkeypatch.delenv('JEV_API_KEY')
+    assert invoke(plugin) is None
+    plugin[3].assert_not_called()
+    plugin[2]._judge.assert_not_called()
+    plugin[2]._call.assert_not_called()
+    record = event(plugin)
+    assert record['jev_training_status'] == status
+    assert record['jev_error'] == error
+    assert record['violated_rules'] == []
+    if status is None:
+        assert record['skipped'] == 'min_chars'
+
+
+def test_decide_rewrite_failure_retains_no_trigger_rules(decide_plugin):
+    plugin = decide_plugin
+    plugin[2]._call.side_effect = TimeoutError('rewrite')
+    assert invoke(plugin) is None
+    record = event(plugin)
+    assert record['jev_training_status'] == 'decided'
+    assert record['violation'] is None
+    assert record['violated_rules'] == []
+    assert record['rewritten'] is False

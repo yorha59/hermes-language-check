@@ -240,8 +240,8 @@ jev_confidence_threshold: 0.75
 jev_exclude_rule_numbers: []
 ```
 
-`jev_exclude_rule_numbers` excludes numbered rules from both Jev training and
-shadow only; GLM still receives all judge rules. The default empty list excludes
+`jev_exclude_rule_numbers` excludes numbered rules from Jev training, shadow, and
+decide modes; GLM still receives all judge rules when it runs. The default empty list excludes
 nothing. For example, `[1, 8]` drops rules 1 and 8 from Jev. Non-integer entries
 (including strings and booleans) are ignored. Remaining numbered lines retain
 their order. If none remain, Jev is not started and its status is `unconfigured`;
@@ -345,8 +345,8 @@ scores greater than or equal to it could adopt Jev's conclusion directly.
 During training **all replies still receive GLM review**, regardless of scores.
 This script does not change runtime behavior or plugin settings.
 
-Daily statistics use the last completed UTC day. The sidecar retains recent daily
-recommendations; repeated runs on one UTC day do not advance the streak. Gaps,
+Daily statistics use Asia/Shanghai yesterday. The sidecar retains recent daily
+recommendations; repeated runs on one Asia/Shanghai day do not advance the streak. Gaps,
 changed score type/threshold, or fewer than `--min-daily-samples` (default 50)
 reset continuity. After `--stable-days` (default 7) consecutive completed daily
 observations with the same safe recommendation and sufficient new samples,
@@ -354,3 +354,32 @@ observations with the same safe recommendation and sufficient new samples,
 or adopt selective review must be decided manually; GLM is never removed by the
 calibrator. Keep the same output/sidecar and calibration parameters for comparable
 consecutive reports.
+
+
+## Jev decide mode
+
+Set `jev_decide_enabled: true` (default `false`) and
+`jev_confidence_threshold: 0.80` under the plugin settings to try Jev as the sole
+decision source. The teacher is paused: no judge call or background training or
+shadow task runs, even when those modes are enabled. `min_chars` still skips short
+replies. One synchronous Jev request uses `jev_timeout_ms` and the existing rule
+exclusions and aggregation.
+
+A violation conclusion with overall confidence at or above the threshold triggers
+the existing rewrite prompt, model (`rewrite_model or judge_model`) and timeout.
+All other conclusions pass the original reply through. Missing credentials, no
+remaining rules, timeouts, errors, and non-finite thresholds or thresholds outside
+[0, 1] fail open. Invalid thresholds record a configuration error.
+
+JSONL and optional PG use existing fields. No teacher truth is produced:
+`violation=null`, `analysis=""`, `severity=null`, and `judge_ms=0`. These rows are
+excluded from calibration and rule distillation. `violated_rules` lists only Jev
+violation rule texts whose own confidence meets the threshold when rewriting
+succeeded; otherwise it is empty.
+The rewrite input has separate `analysis="Jev decide mode; teacher paused"` and
+`severity="jev_decision"` markers. `rewritten` and `rewritten_text` report the actual
+rewrite. Successful classification fills `jev_results`, `jev_conclusion`,
+`jev_overall_confidence`, and `jev_overall_probability`, with
+`jev_training_status=decided`. Missing keys use `decide_unconfigured`; failures use
+`decide_timeout` or `decide_error` and `jev_error` records the exception type.
+`jev_wall_ms` measures Jev time, excluding rewriting and persistence.
