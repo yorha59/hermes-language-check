@@ -17,6 +17,14 @@ COLUMNS = (
     'analysis', 'severity', 'rewritten', 'recheck_skipped', 'reply_chars',
     'judge_ms', 'rewrite_ms', 'wall_ms', 'error', 'skipped', 'reply_text',
     'rewritten_text', 'model', 'judge_model', 'py', 'pg_error', 'key_source', 'rules_chars',
+    'recheck_status',
+    'recheck_conclusion',
+    'recheck_overall_confidence',
+    'recheck_ms',
+    'recheck_error',
+    'recheck_rewrite_ok',
+    'recheck_rewrite_error',
+    'rewritten_rounds',
 ) + SHADOW_COLUMNS + TRAINING_COLUMNS
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS language_check_events (
@@ -42,6 +50,14 @@ ALTER TABLE language_check_events ADD COLUMN IF NOT EXISTS jev_conclusion boolea
 ALTER TABLE language_check_events ADD COLUMN IF NOT EXISTS jev_overall_confidence real;
 ALTER TABLE language_check_events ADD COLUMN IF NOT EXISTS jev_overall_probability real;
 ALTER TABLE language_check_events ADD COLUMN IF NOT EXISTS jev_training_status text;
+ALTER TABLE language_check_events ADD COLUMN IF NOT EXISTS recheck_status text;
+ALTER TABLE language_check_events ADD COLUMN IF NOT EXISTS recheck_conclusion boolean;
+ALTER TABLE language_check_events ADD COLUMN IF NOT EXISTS recheck_overall_confidence real;
+ALTER TABLE language_check_events ADD COLUMN IF NOT EXISTS recheck_ms real;
+ALTER TABLE language_check_events ADD COLUMN IF NOT EXISTS recheck_error text;
+ALTER TABLE language_check_events ADD COLUMN IF NOT EXISTS recheck_rewrite_ok boolean;
+ALTER TABLE language_check_events ADD COLUMN IF NOT EXISTS recheck_rewrite_error text;
+ALTER TABLE language_check_events ADD COLUMN IF NOT EXISTS rewritten_rounds int;
 CREATE INDEX IF NOT EXISTS idx_lc_ts ON language_check_events (ts);
 CREATE INDEX IF NOT EXISTS idx_lc_violation ON language_check_events (violation) WHERE violation;
 """

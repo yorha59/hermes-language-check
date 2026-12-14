@@ -1,4 +1,4 @@
-"""One-pass, fail-open language discipline transform; settings belong to the plugin."""
+"""Bounded, fail-open language discipline transform; settings belong to the plugin."""
 from __future__ import annotations
 
 import json
@@ -25,6 +25,7 @@ from . import jev_shadow
 logger = logging.getLogger(__name__)
 _store = EventStore()
 _DEFAULTS = dict(enabled=True, min_chars=20, judge_timeout_ms=12000, rewrite_timeout_s=8,
+                 recheck_enabled=True, recheck_max_rewrites=1,
                  inject_budget_percent=5.0, inject_max_chars=0, context_window_tokens=128000,
                  jev_decide_enabled=False, jev_training_enabled=False, jev_shadow_enabled=False, jev_model="jev-1.14", jev_timeout_ms=3000,
                  jev_exclude_rule_numbers=[], jev_confidence_threshold=0.75, judge_provider="", disable_thinking=True, log_path="", judge_model="zai/glm-5.3-flash", rewrite_model="")
@@ -220,7 +221,7 @@ def _check(text, config, event):
         verdict = jev_shadow.decide(jev_rules, text, config, event)
         if verdict is None:
             return None
-        return _rewrite(rules, text, config, event, verdict)
+        return _rewrite_checked(rules, jev_rules, text, config, event, verdict)
     if config["jev_training_enabled"]:
         event["jev_training_status"] = "pending" if jev_rules else "unconfigured"
         if jev_rules:
@@ -241,7 +242,50 @@ def _check(text, config, event):
         return None
     verdict = {key: event[key] for key in
                ("violation", "violated_rules", "analysis", "severity")}
-    return _rewrite(rules, text, config, event, verdict)
+    return _rewrite_checked(rules, judge_rules, text, config, event, verdict)
+
+
+def _rewrite_checked(rules, check_rules, text, config, event, verdict):
+    rewritten = _rewrite(rules, text, config, event, verdict)
+    event["rewritten_rounds"] = 1
+    if not config["recheck_enabled"]:
+        event.update(recheck_skipped=True, recheck_status="skipped")
+        return rewritten
+    recheck_event = {}
+    started = monotonic()
+    try:
+        if config["jev_decide_enabled"]:
+            verdict = jev_shadow.decide(check_rules, rewritten, config, recheck_event)
+            status = recheck_event.get("jev_training_status")
+            if status != "decided":
+                event.update(recheck_status="timeout" if status == "decide_timeout" else "error",
+                             recheck_error=recheck_event.get("jev_error") or "ValueError")
+                return rewritten
+            event.update(recheck_conclusion=recheck_event["jev_conclusion"],
+                         recheck_overall_confidence=recheck_event["jev_overall_confidence"])
+        else:
+            verdict = _judge(check_rules, rewritten, config, recheck_event)
+            event["recheck_conclusion"] = verdict["violation"]
+            if not verdict["violation"]:
+                verdict = None
+        event["recheck_status"] = "still_violating" if verdict is not None else "clean"
+    except Exception as exc:
+        event.update(recheck_status="timeout" if isinstance(
+            exc, (TimeoutError, httpx.TimeoutException)) else "error",
+                     recheck_error=type(exc).__name__)
+        return rewritten
+    finally:
+        event["recheck_ms"] = (monotonic() - started) * 1000
+    if verdict is not None:
+        try:
+            if int(config["recheck_max_rewrites"]) <= 0:
+                return rewritten
+            rewritten = _rewrite(rules, rewritten, config, event, verdict)
+            event.update(rewritten_rounds=2, recheck_rewrite_ok=True)
+        except Exception as exc:
+            # Preserve the first replacement: the original already failed its judge.
+            event.update(recheck_rewrite_ok=False, recheck_rewrite_error=type(exc).__name__)
+    return rewritten
 
 
 def _rewrite(rules, text, config, event, verdict):
@@ -256,7 +300,7 @@ def _rewrite(rules, text, config, event, verdict):
             max_tokens=4096, judge_provider=config["judge_provider"],
             disable_thinking=config["disable_thinking"],
         )
-        event.update(rewritten=True, rewritten_text=rewritten, recheck_skipped=True,
+        event.update(rewritten=True, rewritten_text=rewritten,
                      violated_rules=verdict["violated_rules"])
         return rewritten
     finally:
@@ -273,7 +317,10 @@ def _on_transform(response_text="", session_id="", platform="", turn_id="", *, c
                      turn_id=turn_id, violation=None, violated_rules=[], analysis="", severity=None,
                      rewritten=False, reply_chars=len(response_text), judge_ms=0, rewrite_ms=0,
                      error=None, reply_text=response_text, model=_.get("model"),
-                     recheck_skipped=False, wall_ms=0, py=sys.executable, pg_error=None,
+                     recheck_skipped=False, recheck_status=None, recheck_conclusion=None,
+                     recheck_overall_confidence=None, recheck_ms=None, recheck_error=None,
+                     recheck_rewrite_ok=None, recheck_rewrite_error=None, rewritten_rounds=None,
+                     wall_ms=0, py=sys.executable, pg_error=None,
                      key_source="missing", rules_chars=0, **jev_shadow.empty_fields())
         config = {key: ctx.get_config(key, default) for key, default in _DEFAULTS.items()}
         event["judge_model"] = config["judge_model"]

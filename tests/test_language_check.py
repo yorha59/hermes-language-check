@@ -87,16 +87,17 @@ def test_transform_records_configured_judge_model(plugin, monkeypatch, outcome):
 
 def test_violation_rewrites_once(plugin):
     rewritten = "事实\n\n|表|\n|---|\n|内容|\n\n```py\nx = 1\n```\n[链接](https://example.com)"
-    plugin[3].side_effect = [verdict(True), response(rewritten)]
+    plugin[3].side_effect = [verdict(True), response(rewritten), verdict()]
     assert invoke(plugin) == rewritten
-    assert plugin[3].call_count == 2
+    assert plugin[3].call_count == 3
     assert all(call.kwargs["json"]["thinking"] == {"type": "disabled"}
                for call in plugin[3].call_args_list)
     record = event(plugin)
     assert record["rewritten_text"] == rewritten
-    assert record["recheck_skipped"] is True
+    assert record["recheck_skipped"] is False
+    assert record["recheck_status"] == "clean"
     assert record["judge_ms"] >= 0 and record["rewrite_ms"] >= 0
-    kwargs = plugin[3].call_args.kwargs
+    kwargs = plugin[3].call_args_list[1].kwargs
     assert kwargs["timeout"] == 8
     assert kwargs["json"]["max_tokens"] == 4096
     data = json.loads(kwargs["json"]["messages"][1]["content"])
@@ -1000,7 +1001,9 @@ def test_training_blocked_future_and_insert_order(
     def flash(*args, **kwargs):
         assert started.wait(5)
         order.append('flash')
-        return verdict(True) if order.count('flash') == 1 else response('Flash改写')
+        if order.count('flash') == 1:
+            return verdict(True)
+        return response('Flash改写') if order.count('flash') == 2 else verdict()
 
     def finish():
         if failure:
@@ -1038,9 +1041,9 @@ def test_training_blocked_future_and_insert_order(
                 'logs/language-check.jsonl').read_text().splitlines()[0])
             assert initial['jev_training_status'] == 'pending'
             assert pending.done() is finish_during_insert
-            assert order[:4] == ['jev', 'flash', 'flash', 'insert']
+            assert order[:5] == ['jev', 'flash', 'flash', 'flash', 'insert']
             if not finish_during_insert:
-                assert len(order) == 4
+                assert len(order) == 5
         finally:
             if not pending.done():
                 finish()
@@ -1093,8 +1096,8 @@ def test_decide_selection_and_isolation(decide_plugin, choice, confidence, rewri
         request=httpx.Request('POST', 'https://example.com'))
     assert invoke(plugin) == ('Jev改写' if rewrite else None)
     plugin[2]._judge.assert_not_called()
-    assert plugin[3].call_count == 1
-    assert plugin[2]._call.call_count == int(rewrite)
+    assert plugin[3].call_count == (2 if rewrite else 1)
+    assert plugin[2]._call.call_count == (2 if rewrite else 0)
     record = event(plugin)
     assert record['violation'] is None
     assert record['analysis'] == '' and record['severity'] is None
@@ -1135,7 +1138,7 @@ def test_decide_rewrite_only_trusts_high_confidence_rules(decide_plugin):
     }}, request=httpx.Request('POST', 'https://example.com'))
 
     assert invoke(plugin) == 'Jev改写'
-    plugin[2]._call.assert_called_once()
+    assert plugin[2]._call.call_count == 2
     assert plugin[2]._call.call_args.args[3]['verdict']['violated_rules'] == rules[:1]
     record = event(plugin)
     assert record['rewritten'] is True
@@ -1204,3 +1207,60 @@ def test_decide_rewrite_failure_retains_no_trigger_rules(decide_plugin):
     assert record['violation'] is None
     assert record['violated_rules'] == []
     assert record['rewritten'] is False
+
+
+@pytest.mark.parametrize("mode", ["teacher", "decide"])
+@pytest.mark.parametrize("outcome", ["clean", "violating", "rewrite_error", "error", "timeout", "skipped", "bounded"])
+def test_recheck_delivery(plugin, monkeypatch, mode, outcome):
+    module = plugin[2]
+    settings = {"jev_decide_enabled": mode == "decide",
+                "recheck_enabled": outcome != "skipped",
+                "recheck_max_rewrites": 0 if outcome == "bounded" else 1}
+    import yaml
+    plugin[0].joinpath("config.yaml").write_text(yaml.safe_dump({
+        "plugins": {"enabled": ["language_check"], "entries": {
+            "language_check": {"settings": settings}}}}))
+    failed = outcome in ("error", "timeout")
+    failure = TimeoutError("deadline") if outcome == "timeout" else RuntimeError("failed")
+    second = verdict(outcome != "clean") if not failed else failure
+    if mode == "teacher":
+        plugin[3].side_effect = [verdict(True), response("first"), second,
+                                RuntimeError("rewrite") if outcome == "rewrite_error" else response("second")]
+    else:
+        monkeypatch.setenv("JEV_API_KEY", "test")
+        monkeypatch.setattr(module.jev_shadow, "get_secret", Mock(return_value=None))
+        def jev(choice, confidence):
+            return httpx.Response(200, json={"answers": {"r1": {
+                "choice": choice, "confidence": confidence,
+                "probabilities": {"violation": .9, "ok": .1}}}},
+                request=httpx.Request("POST", "https://example.com"))
+        plugin[3].side_effect = [jev("violation", .9),
+                                failure if failed else jev("ok" if outcome == "clean" else "violation", .95)]
+        monkeypatch.setattr(module, "_call", Mock(side_effect=["first",
+            RuntimeError("rewrite") if outcome == "rewrite_error" else "second"]))
+    expected = "second" if outcome == "violating" else "first"
+    assert invoke(plugin) == expected
+    record = event(plugin)
+    status = {"violating": "still_violating", "rewrite_error": "still_violating",
+              "bounded": "still_violating"}.get(outcome, outcome)
+    assert record["recheck_status"] == status
+    assert record["recheck_skipped"] is (outcome == "skipped")
+    assert record["rewritten_rounds"] == (2 if outcome == "violating" else 1)
+    assert record["rewritten_text"] == expected
+    assert record["error"] is None
+    if outcome == "violating":
+        assert record["recheck_rewrite_ok"] is True
+    if outcome == "rewrite_error":
+        assert record["recheck_rewrite_ok"] is False
+        assert record["recheck_rewrite_error"] == "RuntimeError"
+    if failed:
+        assert record["recheck_error"] == type(failure).__name__
+    if outcome not in ("skipped", "error", "timeout"):
+        assert record["recheck_conclusion"] is (outcome != "clean")
+        assert record["recheck_ms"] >= 0
+    if mode == "decide":
+        assert record["jev_overall_confidence"] == .9
+        assert record["jev_conclusion"] is True
+        assert record["judge_ms"] == 0
+        if outcome not in ("skipped", "error", "timeout"):
+            assert record["recheck_overall_confidence"] == .95

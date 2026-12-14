@@ -21,6 +21,8 @@ plugins:
         context_window_tokens: 128000
         judge_timeout_ms: 12000
         rewrite_timeout_s: 8
+        recheck_enabled: true
+        recheck_max_rewrites: 1
         log_path: ""
         judge_provider: zai
         judge_model: glm-5.3-flash
@@ -116,7 +118,7 @@ plugin activation requires normal plugin discovery (start a new process or use
 the existing plugin reload operation). No reload is needed for the settings switch.
 
 The hook holds streaming output until judging and optional rewriting finish.
-It rewrites once and does not judge the rewrite. Missing/empty rules, invalid
+Successful rewrites are rechecked by the same decision source. Missing/empty rules, invalid
 judge JSON, provider errors and timeouts pass through the original response.
 The framework's `plugins.hook_callback_timeout` (default 30 seconds) still applies;
 setting it below the auxiliary call budgets can cause the framework to withhold
@@ -405,3 +407,30 @@ rewrite. Successful classification fills `jev_results`, `jev_conclusion`,
 `jev_training_status=decided`. Missing keys use `decide_unconfigured`; failures use
 `decide_timeout` or `decide_error` and `jev_error` records the exception type.
 `jev_wall_ms` measures Jev time, excluding rewriting and persistence.
+
+
+## Rewrite recheck
+
+`recheck_enabled` defaults to `true`. After the first rewrite, the same teacher
+or Jev decide source checks the replacement using a separate event dictionary.
+A clean result delivers that replacement. A still-violating result permits one
+additional rewrite, controlled by `recheck_max_rewrites` (default `1`; `0`
+disables the additional rewrite; larger values are capped at one). The second
+replacement is delivered without another recheck, so convergence is not guaranteed.
+Recheck errors/timeouts and second-rewrite failures fail open to the first
+replacement. Initial judge or first-rewrite failures retain the original response.
+Each call keeps its existing timeout budget.
+
+JSONL and optional PostgreSQL persist nullable `recheck_status` (`clean`,
+`still_violating`, `timeout`, `error`, `skipped`), `recheck_conclusion` (the
+source's violation conclusion), `recheck_overall_confidence` (Jev only),
+`recheck_ms`, `recheck_error` (exception type), `recheck_rewrite_ok`,
+`recheck_rewrite_error` (second rewrite exception type), and `rewritten_rounds`
+(`1` or `2`). Jev below-threshold violations count as clean for delivery while
+retaining their raw conclusion. Unavailable Jev rechecks record `error`.
+Disabled rechecking records `skipped` and `recheck_skipped=true` only after a
+successful rewrite; attempted rechecks always leave `recheck_skipped=false`.
+Without rewriting, `recheck_status` and `rewritten_rounds` remain null.
+`rewrite_ms` measures the last attempted rewrite; `recheck_ms` measures only the
+recheck call. Original `judge_ms`, `jev_wall_ms`, and `jev_*` keep their meaning.
+PostgreSQL adds these columns idempotently at runtime.
