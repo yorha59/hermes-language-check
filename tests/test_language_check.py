@@ -1209,6 +1209,91 @@ def test_decide_rewrite_failure_retains_no_trigger_rules(decide_plugin):
     assert record['rewritten'] is False
 
 
+def _gemini_config():
+    return {
+        'jev_backend': 'gemini',
+        'jev_gemini_model': 'gemini-test-model',
+        'jev_timeout_ms': 3000,
+        'jev_confidence_threshold': 0.80,
+    }
+
+
+def _gemini_response(*answers):
+    return httpx.Response(200, json={'answers': {
+        f'r{index}': answer for index, answer in enumerate(answers, 1)
+    }}, request=httpx.Request('POST', 'https://example.com'))
+
+
+def test_gemini_request_shape(plugin, monkeypatch):
+    module = plugin[2].jev_shadow
+    monkeypatch.setenv('GOOGLE_API_KEY', 'google-test-key')
+    monkeypatch.setattr(module, 'get_secret', Mock(return_value=None))
+    call = Mock(return_value=_gemini_response({
+        'choice': 'ok', 'probabilities': {'violation': .1, 'ok': .9},
+    }, {
+        'choice': 'ok', 'probabilities': {'violation': .2, 'ok': .8},
+    }))
+    monkeypatch.setattr(module.httpx, 'post', call)
+    rules = '1. 不要使用夸张语气。\n2. 不要使用表情符号。'
+    module.classify(rules, '回复内容', _gemini_config())
+    args = call.call_args
+    assert args.args == (module.GEMINI_ENDPOINT,)
+    assert args.kwargs['headers'] == {'x-goog-api-key': 'google-test-key'}
+    body = args.kwargs['json']
+    assert body['input'] == '回复内容'
+    assert 'state' not in body
+    assert body['model'] == 'gemini-test-model'
+    assert body['questions'] == module.request_body(rules, '回复内容', 'ignored')[0]['questions']
+
+
+def test_gemini_confidence_maps_selected_probability(plugin, monkeypatch):
+    module = plugin[2].jev_shadow
+    monkeypatch.setenv('GOOGLE_API_KEY', 'google-test-key')
+    monkeypatch.setattr(module, 'get_secret', Mock(return_value=None))
+    monkeypatch.setattr(module.httpx, 'post', Mock(return_value=_gemini_response({
+        'choice': 'violation', 'probabilities': {'violation': .912, 'ok': .088},
+    })))
+    result = module.classify('1. 规则。', '回复', _gemini_config())
+    assert result['1. 规则。']['confidence'] == pytest.approx(0.824)
+
+
+def test_gemini_missing_key_is_unconfigured(plugin, monkeypatch):
+    module = plugin[2].jev_shadow
+    monkeypatch.delenv('GOOGLE_API_KEY', raising=False)
+    monkeypatch.setattr(module, 'get_secret', Mock(return_value=''))
+    post = Mock()
+    monkeypatch.setattr(module.httpx, 'post', post)
+    assert module.classify('1. 规则。', '回复', _gemini_config()) is None
+    post.assert_not_called()
+
+
+def test_invalid_jev_backend_raises(plugin):
+    with pytest.raises(ValueError, match='Invalid Jev backend'):
+        plugin[2].jev_shadow.classify('1. 规则。', '回复', {'jev_backend': 'bogus'})
+
+
+def test_decide_gemini_end_to_end(decide_plugin, monkeypatch):
+    plugin = decide_plugin
+    module = plugin[2]
+    plugin[0].joinpath('config.yaml').write_text(
+        'plugins:\n  enabled: [language_check]\n  entries:\n    language_check:\n'
+        '      settings:\n        jev_decide_enabled: true\n'
+        '        jev_training_enabled: true\n        jev_shadow_enabled: true\n'
+        '        jev_backend: gemini\n        jev_gemini_model: gemini-test-model\n'
+        '        jev_confidence_threshold: 0.80\n')
+    monkeypatch.setenv('GOOGLE_API_KEY', 'google-test-key')
+    monkeypatch.setattr(module.jev_shadow, 'get_secret', Mock(return_value=None))
+    plugin[3].return_value = _gemini_response(
+        {'choice': 'violation', 'probabilities': {'violation': .912, 'ok': .088}},
+        {'choice': 'violation', 'probabilities': {'violation': .60, 'ok': .40}},
+    )
+    plugin[0].joinpath('language-discipline.md').write_text('1. 规则一。\n2. 规则二。')
+    assert invoke(plugin) == 'Jev改写'
+    record = event(plugin)
+    assert record['violation'] is None
+    assert record['violated_rules'] == ['1. 规则一。']
+
+
 @pytest.mark.parametrize("mode", ["teacher", "decide"])
 @pytest.mark.parametrize("outcome", ["clean", "violating", "rewrite_error", "error", "timeout", "skipped", "bounded"])
 def test_recheck_delivery(plugin, monkeypatch, mode, outcome):

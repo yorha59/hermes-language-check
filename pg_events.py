@@ -25,7 +25,7 @@ COLUMNS = (
     'recheck_rewrite_ok',
     'recheck_rewrite_error',
     'rewritten_rounds',
-) + SHADOW_COLUMNS + TRAINING_COLUMNS
+) + ('jev_backend',) + SHADOW_COLUMNS + TRAINING_COLUMNS
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS language_check_events (
  id bigserial PRIMARY KEY, ts timestamptz NOT NULL,
@@ -36,6 +36,7 @@ CREATE TABLE IF NOT EXISTS language_check_events (
  error text, skipped text, reply_text text, rewritten_text text, model text, judge_model text
 );
 ALTER TABLE language_check_events ADD COLUMN IF NOT EXISTS judge_model text;
+ALTER TABLE language_check_events ADD COLUMN IF NOT EXISTS jev_backend text;
 ALTER TABLE language_check_events ADD COLUMN IF NOT EXISTS py text;
 ALTER TABLE language_check_events ADD COLUMN IF NOT EXISTS pg_error text;
 ALTER TABLE language_check_events ADD COLUMN IF NOT EXISTS key_source text;

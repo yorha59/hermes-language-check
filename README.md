@@ -40,6 +40,18 @@ discipline file. `judge_timeout_ms` sets the judge deadline in milliseconds;
 Place the full constraints in `<hermes_home>/language-discipline.md`.
 No core prompt or tool definitions are changed.
 
+## Decision backend
+
+The Jev shadow, training, and decide paths use `jev_backend: typesafe` by
+default. Set it to `gemini` to call Google's Decisions API with
+`jev_gemini_model` (default `gemini-decision-2`). Typesafe reads `JEV_API_KEY`;
+Gemini reads `GOOGLE_API_KEY`, checking the process environment before the
+profile secret store. Both backends use the same questions, timeout, and
+validation. Gemini confidence is normalized as `2 * p(selected) - 1`, matching
+Jev's scale, so `jev_confidence_threshold` has the same meaning. The free Google
+tier may use submitted data to improve Google products; use a paid tier when
+production privacy requirements are high.
+
 ## Environment
 
 Prefer `judge_provider` plus `judge_model` in the plugin settings above. Both

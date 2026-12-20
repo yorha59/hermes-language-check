@@ -14,13 +14,14 @@ from agent.secret_scope import get_secret
 from .pg_events import EventStore, SHADOW_COLUMNS, TRAINING_COLUMNS
 
 ENDPOINT = 'https://mediocre-new-api.midway.run/typesafe/v1/systemone'
+GEMINI_ENDPOINT = 'https://generativelanguage.googleapis.com/v1beta/decisions'
 
 
 def empty_fields():
     return dict.fromkeys(SHADOW_COLUMNS + TRAINING_COLUMNS)
 
 
-def request_body(rules, text, model):
+def request_body(rules, text, model, *, backend='typesafe'):
     lines = [line.strip() for line in rules.splitlines() if re.match(r'^\d+\.', line)]
     questions = {
         f'r{index}': {
@@ -32,7 +33,8 @@ def request_body(rules, text, model):
     }
     if not questions:
         raise ValueError('No numbered Jev rules')
-    return {'state': text, 'model': model, 'questions': questions}, lines
+    key = 'input' if backend == 'gemini' else 'state'
+    return {key: text, 'model': model, 'questions': questions}, lines
 
 
 def map_answers(payload, lines):
@@ -52,21 +54,33 @@ def map_answers(payload, lines):
 
 
 def classify(rules, text, config):
-    key = os.environ.get('JEV_API_KEY') or get_secret('JEV_API_KEY')
+    backend = config.get('jev_backend', 'typesafe')
+    if backend not in ('typesafe', 'gemini'):
+        raise ValueError('Invalid Jev backend')
+    key_name = 'GOOGLE_API_KEY' if backend == 'gemini' else 'JEV_API_KEY'
+    key = os.environ.get(key_name) or get_secret(key_name)
     if not key:
         return None
-    body, lines = request_body(rules, text, config['jev_model'])
+    model = config['jev_gemini_model'] if backend == 'gemini' else config['jev_model']
+    body, lines = request_body(rules, text, model, backend=backend)
     timeout = float(config['jev_timeout_ms']) / 1000
     if not math.isfinite(timeout) or timeout <= 0:
         raise ValueError('Invalid Jev timeout')
     started = monotonic()
     executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix='language-check-jev-http')
     try:
+        endpoint = GEMINI_ENDPOINT if backend == 'gemini' else ENDPOINT
+        headers = {'x-goog-api-key': key} if backend == 'gemini' else {'Authorization': 'Bearer ' + key}
         future = executor.submit(copy_context().run, lambda: httpx.post(
-            ENDPOINT, headers={'Authorization': 'Bearer ' + key}, json=body, timeout=timeout))
+            endpoint, headers=headers, json=body, timeout=timeout))
         response = future.result(timeout=max(0, timeout - (monotonic() - started)))
         response.raise_for_status()
-        return map_answers(response.json(), lines)
+        payload = response.json()
+        if backend == 'gemini':
+            for answer in payload.get('answers', {}).values():
+                probabilities = answer['probabilities']
+                answer['confidence'] = 2 * float(probabilities[answer['choice']]) - 1
+        return map_answers(payload, lines)
     finally:
         executor.shutdown(wait=False, cancel_futures=True)
 

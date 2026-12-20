@@ -27,7 +27,7 @@ _store = EventStore()
 _DEFAULTS = dict(enabled=True, min_chars=20, judge_timeout_ms=12000, rewrite_timeout_s=8,
                  recheck_enabled=True, recheck_max_rewrites=1,
                  inject_budget_percent=5.0, inject_max_chars=0, context_window_tokens=128000,
-                 jev_decide_enabled=False, jev_training_enabled=False, jev_shadow_enabled=False, jev_model="jev-1.14", jev_timeout_ms=3000,
+                 jev_decide_enabled=False, jev_training_enabled=False, jev_shadow_enabled=False, jev_model="jev-1.14", jev_timeout_ms=3000, jev_backend="typesafe", jev_gemini_model="gemini-decision-2",
                  jev_exclude_rule_numbers=[], jev_confidence_threshold=0.75, judge_provider="", disable_thinking=True, log_path="", judge_model="zai/glm-5.3-flash", rewrite_model="")
 
 
@@ -321,9 +321,10 @@ def _on_transform(response_text="", session_id="", platform="", turn_id="", *, c
                      recheck_overall_confidence=None, recheck_ms=None, recheck_error=None,
                      recheck_rewrite_ok=None, recheck_rewrite_error=None, rewritten_rounds=None,
                      wall_ms=0, py=sys.executable, pg_error=None,
-                     key_source="missing", rules_chars=0, **jev_shadow.empty_fields())
+                     key_source="missing", rules_chars=0, jev_backend=None, **jev_shadow.empty_fields())
         config = {key: ctx.get_config(key, default) for key, default in _DEFAULTS.items()}
         event["judge_model"] = config["judge_model"]
+        event["jev_backend"] = config.get("jev_backend", "typesafe")
         path = Path(config["log_path"]).expanduser() if config["log_path"] else path
         if not config["enabled"]:
             event["skipped"] = "disabled"
