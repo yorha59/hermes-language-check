@@ -44,9 +44,13 @@ No core prompt or tool definitions are changed.
 
 The Jev shadow, training, and decide paths use `jev_backend: typesafe` by
 default. Set it to `gemini` to call Google's Decisions API with
-`jev_gemini_model` (default `gemini-decision-2`). Typesafe reads `JEV_API_KEY`;
-Gemini reads `GOOGLE_API_KEY`, checking the process environment before the
-profile secret store. Both backends use the same questions, timeout, and
+`jev_gemini_model` (default `gemini-decision-2`). `jev_gemini_endpoint` defaults
+to Google's official Decisions endpoint; it uses `GOOGLE_API_KEY`, checking the
+process environment before the profile secret store. A custom forwarding
+endpoint uses `JEV_API_KEY` (the forwarding gateway key) with Bearer
+authentication. Forwarding accounts may reject some content under their content
+policy; those failures are recorded as `error` and remain fail-open. Typesafe
+reads `JEV_API_KEY`. Both backends use the same questions, timeout, and
 validation. Gemini confidence is normalized as `2 * p(selected) - 1`, matching
 Jev's scale, so `jev_confidence_threshold` has the same meaning. The free Google
 tier may use submitted data to improve Google products; use a paid tier when

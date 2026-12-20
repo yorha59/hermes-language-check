@@ -27,7 +27,7 @@ _store = EventStore()
 _DEFAULTS = dict(enabled=True, min_chars=20, judge_timeout_ms=12000, rewrite_timeout_s=8,
                  recheck_enabled=True, recheck_max_rewrites=1,
                  inject_budget_percent=5.0, inject_max_chars=0, context_window_tokens=128000,
-                 jev_decide_enabled=False, jev_training_enabled=False, jev_shadow_enabled=False, jev_model="jev-1.14", jev_timeout_ms=3000, jev_backend="typesafe", jev_gemini_model="gemini-decision-2",
+                 jev_decide_enabled=False, jev_training_enabled=False, jev_shadow_enabled=False, jev_model="jev-1.14", jev_timeout_ms=3000, jev_backend="typesafe", jev_gemini_model="gemini-decision-2", jev_gemini_endpoint="https://generativelanguage.googleapis.com/v1beta/decisions",
                  jev_exclude_rule_numbers=[], jev_confidence_threshold=0.75, judge_provider="", disable_thinking=True, log_path="", judge_model="zai/glm-5.3-flash", rewrite_model="")
 
 

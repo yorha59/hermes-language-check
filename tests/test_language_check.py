@@ -1267,6 +1267,35 @@ def test_gemini_missing_key_is_unconfigured(plugin, monkeypatch):
     post.assert_not_called()
 
 
+def test_gemini_forwarding_endpoint_uses_jev_bearer(plugin, monkeypatch):
+    module = plugin[2].jev_shadow
+    monkeypatch.setenv('JEV_API_KEY', 'jev-forwarding-key')
+    monkeypatch.delenv('GOOGLE_API_KEY', raising=False)
+    monkeypatch.setattr(module, 'get_secret', Mock(return_value=None))
+    call = Mock(return_value=_gemini_response({
+        'choice': 'ok', 'probabilities': {'violation': .1, 'ok': .9},
+    }))
+    monkeypatch.setattr(module.httpx, 'post', call)
+    config = _gemini_config()
+    config['jev_gemini_endpoint'] = 'https://mediocre-new-api.midway.run/google-decision/v1beta/decisions'
+    module.classify('1. 规则。', '回复', config)
+    assert call.call_args.args == (config['jev_gemini_endpoint'],)
+    assert call.call_args.kwargs['headers'] == {'Authorization': 'Bearer jev-forwarding-key'}
+
+
+def test_gemini_forwarding_endpoint_missing_key_is_unconfigured(plugin, monkeypatch):
+    module = plugin[2].jev_shadow
+    monkeypatch.delenv('JEV_API_KEY', raising=False)
+    monkeypatch.delenv('GOOGLE_API_KEY', raising=False)
+    monkeypatch.setattr(module, 'get_secret', Mock(return_value=None))
+    post = Mock()
+    monkeypatch.setattr(module.httpx, 'post', post)
+    config = _gemini_config()
+    config['jev_gemini_endpoint'] = 'https://forwarder.example/v1beta/decisions'
+    assert module.classify('1. 规则。', '回复', config) is None
+    post.assert_not_called()
+
+
 def test_invalid_jev_backend_raises(plugin):
     with pytest.raises(ValueError, match='Invalid Jev backend'):
         plugin[2].jev_shadow.classify('1. 规则。', '回复', {'jev_backend': 'bogus'})

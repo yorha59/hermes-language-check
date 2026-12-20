@@ -57,7 +57,9 @@ def classify(rules, text, config):
     backend = config.get('jev_backend', 'typesafe')
     if backend not in ('typesafe', 'gemini'):
         raise ValueError('Invalid Jev backend')
-    key_name = 'GOOGLE_API_KEY' if backend == 'gemini' else 'JEV_API_KEY'
+    gemini_endpoint = config.get('jev_gemini_endpoint', GEMINI_ENDPOINT)
+    gemini_official = gemini_endpoint.startswith('https://generativelanguage.googleapis.com')
+    key_name = ('GOOGLE_API_KEY' if gemini_official else 'JEV_API_KEY') if backend == 'gemini' else 'JEV_API_KEY'
     key = os.environ.get(key_name) or get_secret(key_name)
     if not key:
         return None
@@ -69,8 +71,10 @@ def classify(rules, text, config):
     started = monotonic()
     executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix='language-check-jev-http')
     try:
-        endpoint = GEMINI_ENDPOINT if backend == 'gemini' else ENDPOINT
-        headers = {'x-goog-api-key': key} if backend == 'gemini' else {'Authorization': 'Bearer ' + key}
+        endpoint = gemini_endpoint if backend == 'gemini' else ENDPOINT
+        headers = ({'x-goog-api-key': key} if gemini_official
+                   else {'Authorization': 'Bearer ' + key}) if backend == 'gemini' \
+            else {'Authorization': 'Bearer ' + key}
         future = executor.submit(copy_context().run, lambda: httpx.post(
             endpoint, headers=headers, json=body, timeout=timeout))
         response = future.result(timeout=max(0, timeout - (monotonic() - started)))
