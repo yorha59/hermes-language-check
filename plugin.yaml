@@ -5,3 +5,6 @@ provides_hooks:
   - transform_llm_output
   - pre_llm_call
   - post_compaction
+# pg_events.py imports psycopg2 when LANGUAGE_CHECK_PG_* is set.
+pip_dependencies:
+  - psycopg2-binary

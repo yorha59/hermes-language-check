@@ -6,7 +6,7 @@ import psycopg2
 import httpx
 import pytest
 
-from scripts import language_rules_distill as distill
+import language_rules_distill as distill
 
 
 @pytest.fixture

@@ -12,10 +12,17 @@ from zoneinfo import ZoneInfo
 
 REPORT_TZ = ZoneInfo("Asia/Shanghai")
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from hermes_constants import get_hermes_home
-from plugins.language_check.pg_events import _parameter
-from scripts.language_rules_distill import jsonl_events
+_PLUGIN_DIR = Path(__file__).resolve().parent
+if str(_PLUGIN_DIR) not in sys.path:
+    sys.path.insert(0, str(_PLUGIN_DIR))
+try:
+    from hermes_constants import get_hermes_home
+except ImportError:
+    def get_hermes_home() -> Path:
+        return Path(os.environ.get("HERMES_HOME", "~/.hermes")).expanduser()
+
+from pg_events import _parameter
+from language_rules_distill import jsonl_events
 
 SQL = """SELECT id, ts, jev_conclusion, violation,
 jev_overall_confidence, jev_overall_probability

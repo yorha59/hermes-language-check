@@ -11,7 +11,10 @@ import httpx
 
 from agent.secret_scope import get_secret
 
-from .pg_events import EventStore, SHADOW_COLUMNS, TRAINING_COLUMNS
+if __package__:
+    from .pg_events import EventStore, SHADOW_COLUMNS, TRAINING_COLUMNS
+else:
+    from pg_events import EventStore, SHADOW_COLUMNS, TRAINING_COLUMNS
 
 ENDPOINT = 'https://mediocre-new-api.midway.run/typesafe/v1/systemone'
 GEMINI_ENDPOINT = 'https://generativelanguage.googleapis.com/v1beta/decisions'

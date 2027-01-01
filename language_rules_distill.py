@@ -17,9 +17,14 @@ import tempfile
 
 import httpx
 
-# Support direct execution from scripts/ without requiring an editable install.
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from hermes_constants import get_hermes_home
+_PLUGIN_DIR = Path(__file__).resolve().parent
+if str(_PLUGIN_DIR) not in sys.path:
+    sys.path.insert(0, str(_PLUGIN_DIR))
+try:
+    from hermes_constants import get_hermes_home
+except ImportError:
+    def get_hermes_home() -> Path:
+        return Path(os.environ.get("HERMES_HOME", "~/.hermes")).expanduser()
 
 DYNAMIC_HEADING = '# 语言纪律动态规则（distill 自动维护）'
 HEADING = '### 自动提炼（由违规数据驱动，脚本 language_rules_distill.py 维护）'

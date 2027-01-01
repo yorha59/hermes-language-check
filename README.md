@@ -4,7 +4,7 @@
 The plugin, distill and calibrate all work without any `LANGUAGE_CHECK_PG_*`
 variables or a PostgreSQL driver/server.
 
-Enable this bundled plugin by adding `language_check` to the existing
+Install this plugin at `~/.hermes/plugins/language_check/` and enable it by adding `language_check` to the existing
 `plugins.enabled` list in the active profile's config.yaml. Preserve other entries.
 The checker defaults to enabled once the plugin is loaded.
 
@@ -213,7 +213,7 @@ message content is unchanged. No block directives are returned. Each invocation
 logs `hook`, `ts`, `file_chars`, `truncated`, `window_tokens`, `budget_chars`, and `injected_chars` (file characters, excluding the prefix) to
 the configured JSONL without PostgreSQL persistence. Failures add no context.
 
-Run `scripts/language_rules_distill.py` explicitly to distill rules. Without
+Run `~/.hermes/plugins/language_check/language_rules_distill.py` explicitly to distill rules. Without
 `LANGUAGE_CHECK_PG_HOST`, input defaults to `<hermes_home>/logs/language-check.jsonl`.
 Both scripts accept `--log-path` or `LANGUAGE_CHECK_LOG_PATH` to override that input
 (e.g. to match the plugin's `log_path` setting). A configured HOST selects PG;
@@ -330,8 +330,8 @@ taking the minimum confidence and minimum ok probability across all rules.
 Run the calibration manually (this does not install a cron job):
 
 ```sh
-./venv/bin/python scripts/jev_calibrate.py --dry-run
-./venv/bin/python scripts/jev_calibrate.py --output /path/to/jev-calibration.json
+python3 ~/.hermes/plugins/language_check/jev_calibrate.py --dry-run
+python3 ~/.hermes/plugins/language_check/jev_calibrate.py --output /path/to/jev-calibration.json
 ```
 
 The default output is `<hermes_home>/jev-calibration.json`. Without HOST the script
@@ -380,8 +380,8 @@ With the teacher paused in decide mode, run the read-only JSONL report instead
 of teacher/Jev calibration:
 
 ```sh
-./venv/bin/python scripts/jev_decide_report.py
-./venv/bin/python scripts/jev_decide_report.py --date 2026-11-27 --json
+python3 ~/.hermes/plugins/language_check/jev_decide_report.py
+python3 ~/.hermes/plugins/language_check/jev_decide_report.py --date 2026-11-27 --json
 ```
 
 It prints six lines for Asia/Shanghai yesterday (or `--date YYYY-MM-DD`), counting

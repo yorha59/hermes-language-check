@@ -17,10 +17,17 @@ import httpx
 
 from agent.secret_scope import get_secret
 from hermes_constants import get_hermes_home
-from hermes_cli.config_backend import ConfigBackendUnavailable
 
-from .pg_events import EventStore
-from . import jev_shadow
+if __package__:
+    from .pg_events import EventStore
+    from . import jev_shadow
+else:
+    from pg_events import EventStore
+    import jev_shadow
+
+
+def _is_config_backend_unavailable(exc: BaseException) -> bool:
+    return isinstance(exc, SystemExit) and type(exc).__name__ == "ConfigBackendUnavailable"
 
 logger = logging.getLogger(__name__)
 _store = EventStore()
@@ -334,7 +341,9 @@ def _on_transform(response_text="", session_id="", platform="", turn_id="", *, c
             event["skipped"] = "min_chars"
             return None
         return _check(response_text, config, event)
-    except (Exception, ConfigBackendUnavailable) as exc:
+    except (Exception, SystemExit) as exc:
+        if isinstance(exc, SystemExit) and not _is_config_backend_unavailable(exc):
+            raise
         if event is not None:
             event["error"] = f"{type(exc).__name__}: {exc}"
         logger.warning("Language check failed open", exc_info=True)
@@ -428,7 +437,9 @@ def _on_post_compaction(*, ctx, session_id="", old_session_id="", kind=None, rea
                         file_chars=len(rules), rule_lines=rule_lines,
                         warning="dynamic-rules-over-budget",
                         judge_model=ctx.get_config("judge_model", _DEFAULTS["judge_model"])))
-    except (Exception, ConfigBackendUnavailable):
+    except (Exception, SystemExit) as exc:
+        if isinstance(exc, SystemExit) and not _is_config_backend_unavailable(exc):
+            raise
         logger.warning("Dynamic language rules compaction check failed open", exc_info=True)
 
 
@@ -458,7 +469,9 @@ def _on_pre_llm_call(*, ctx, **_):
             return None
         injected = len(rules)
         return {"context": "【语言纪律-动态】回复时严格遵守：\n" + rules}
-    except (Exception, ConfigBackendUnavailable):
+    except (Exception, SystemExit) as exc:
+        if isinstance(exc, SystemExit) and not _is_config_backend_unavailable(exc):
+            raise
         logger.warning("Dynamic language rules failed open", exc_info=True)
         return None
     finally:

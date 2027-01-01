@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from scripts import jev_decide_report as jd
+import jev_decide_report as jd
 
 NOW = datetime(2026, 11, 26, 17, tzinfo=UTC)
 DAY = date(2026, 11, 26)

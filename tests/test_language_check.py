@@ -10,8 +10,25 @@ import pytest
 from hermes_cli.plugins import PluginManager
 
 
+_PLUGIN_ROOT = Path(__file__).resolve().parents[1]
+_PLUGIN_FILES = (
+    "__init__.py", "jev_shadow.py", "pg_events.py", "plugin.yaml",
+    "language_rules_distill.py", "jev_calibrate.py", "jev_decide_report.py",
+)
+
+
+def _stage_user_plugin(home: Path) -> Path:
+    import shutil
+    dst = home / "plugins" / "language_check"
+    dst.mkdir(parents=True, exist_ok=True)
+    for name in _PLUGIN_FILES:
+        shutil.copy2(_PLUGIN_ROOT / name, dst / name)
+    return dst
+
+
 @pytest.fixture
 def plugin(tmp_path, monkeypatch):
+    _stage_user_plugin(tmp_path)
     monkeypatch.setenv("HERMES_HOME", str(tmp_path))
     (tmp_path / "config.yaml").write_text('plugins:\n  enabled: [language_check]\n')
     (tmp_path / "language-discipline.md").write_text("1. 不要使用夸张语气。")
@@ -21,7 +38,6 @@ def plugin(tmp_path, monkeypatch):
     loaded = manager._plugins["language_check"]
     assert loaded.enabled, loaded.error
     callback = manager._hooks["transform_llm_output"][0]
-    import sys
     module = sys.modules[callback.func.__module__]
     monkeypatch.setenv("ZAI_API_KEY", "test-key")
     llm = Mock()
@@ -1088,7 +1104,8 @@ def decide_plugin(plugin, monkeypatch):
     ('violation', .79, False), ('ok', .99, False),
 ])
 def test_decide_selection_and_isolation(decide_plugin, choice, confidence, rewrite):
-    from scripts import jev_calibrate, language_rules_distill
+    import jev_calibrate
+    import language_rules_distill
     plugin = decide_plugin
     payload = plugin[3].return_value.json()
     payload['answers']['r1'].update(choice=choice, confidence=confidence)
@@ -1378,3 +1395,11 @@ def test_recheck_delivery(plugin, monkeypatch, mode, outcome):
         assert record["judge_ms"] == 0
         if outcome not in ("skipped", "error", "timeout"):
             assert record["recheck_overall_confidence"] == .95
+
+
+def test_manifest_declares_psycopg2_dependency():
+    from pm.plugin_declarations import read_python_declaration
+
+    decl = read_python_declaration(_PLUGIN_ROOT)
+    assert decl is not None
+    assert "psycopg2-binary" in set(decl.requirements)

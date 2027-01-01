@@ -7,7 +7,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from scripts import jev_calibrate as jc
+import jev_calibrate as jc
 
 NOW = datetime(2026, 11, 13, tzinfo=UTC)
 
@@ -137,7 +137,7 @@ def test_judge_model_large_missing_value_finishes(tmp_path):
     )
     result = subprocess.run(
         [sys.executable, '-c',
-         'from scripts.jev_calibrate import judge_model; '
+         'from jev_calibrate import judge_model; '
          'import sys; assert judge_model(sys.argv[1]) == ""', str(tmp_path)],
         capture_output=True, text=True, timeout=2, check=False,
     )
@@ -226,7 +226,7 @@ def test_jsonl_calibration_without_pg_import(tmp_path, monkeypatch, capsys, host
 
     monkeypatch.setattr(jc, '_parameter', lambda suffix: host if suffix == 'HOST' else None)
     monkeypatch.setattr(jc, 'get_hermes_home', lambda: tmp_path)
-    from scripts import language_rules_distill
+    import language_rules_distill
     monkeypatch.setattr(language_rules_distill, 'get_hermes_home', lambda: tmp_path)
     monkeypatch.delenv('LANGUAGE_CHECK_LOG_PATH', raising=False)
     original_import = builtins.__import__
